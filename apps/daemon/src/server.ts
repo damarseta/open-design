@@ -1058,14 +1058,17 @@ export async function startServer({ port = 7456, host = process.env.OD_BIND_HOST
     if (webPort && webPort !== resolvedPort) ports.push(webPort);
     const schemes = ['http', 'https'];
     const loopbackHosts = ['127.0.0.1', 'localhost', '[::1]'];
+    // Include external interface IPs so LAN/Tailscale access works when
+    // the browser reaches the web via a non-loopback address.
+    const externalHosts = Object.values(os.networkInterfaces())
+      .flat()
+      .filter((iface): iface is os.NetworkInterfaceInfo => iface != null && iface.family === 'IPv4' && !iface.internal)
+      .map((iface) => iface.address);
+    const allHosts = [...new Set([...loopbackHosts, ...externalHosts, host])];
     return new Set(
-      ports.flatMap((p) => [
-        ...schemes.flatMap((s) => loopbackHosts.map((h) => `${s}://${h}:${p}`)),
-        // When bound to a specific non-loopback address (e.g. Tailscale,
-        // LAN IP, or 0.0.0.0), allow browser requests from that address
-        // too so the documented --host escape hatch remains usable.
-        ...schemes.map((s) => `${s}://${host}:${p}`),
-      ]),
+      ports.flatMap((p) =>
+        allHosts.flatMap((h) => schemes.map((s) => `${s}://${h}:${p}`)),
+      ),
     );
   }
 
@@ -4599,8 +4602,8 @@ export function rewriteSkillAssetUrls(html: string, skillId: string): string {
 }
 
 export function isLocalSameOrigin(req, port) {
-  // Accepts http + https, loopback hosts, OD_WEB_PORT, and the explicit
-  // bind host — matching the global origin middleware policy exactly.
+  // Accepts http + https, loopback hosts, external interface IPs, OD_WEB_PORT,
+  // and the explicit bind host — matching the global origin middleware policy.
   const host = String(req.headers.host || '');
   const origin = req.headers.origin;
 
@@ -4612,11 +4615,13 @@ export function isLocalSameOrigin(req, port) {
   if (webPort && webPort !== port) ports.push(webPort);
   const bindHost = process.env.OD_BIND_HOST || '127.0.0.1';
   const loopbackHosts = ['127.0.0.1', 'localhost', '[::1]'];
+  const externalHosts = Object.values(os.networkInterfaces())
+    .flat()
+    .filter((iface): iface is os.NetworkInterfaceInfo => iface != null && iface.family === 'IPv4' && !iface.internal)
+    .map((iface) => iface.address);
+  const allHosts = [...new Set([...loopbackHosts, ...externalHosts, bindHost])];
   const allowedHosts = new Set(
-    ports.flatMap((p) => [
-      ...loopbackHosts.map((h) => `${h}:${p}`),
-      `${bindHost}:${p}`,
-    ]),
+    ports.flatMap((p) => allHosts.map((h) => `${h}:${p}`)),
   );
 
   // Reject unknown Host first (DNS rebinding / Host header attack)
@@ -4627,10 +4632,9 @@ export function isLocalSameOrigin(req, port) {
 
   const schemes = ['http', 'https'];
   const allowedOrigins = new Set(
-    ports.flatMap((p) => [
-      ...schemes.flatMap((s) => loopbackHosts.map((h) => `${s}://${h}:${p}`)),
-      ...schemes.map((s) => `${s}://${bindHost}:${p}`),
-    ]),
+    ports.flatMap((p) =>
+      allHosts.flatMap((h) => schemes.map((s) => `${s}://${h}:${p}`)),
+    ),
   );
   return allowedOrigins.has(String(origin));
 }

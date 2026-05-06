@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createServer as createTcpServer, type AddressInfo, type Server as TcpServer } from "node:net";
+import { networkInterfaces } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -27,7 +28,7 @@ import {
   type SidecarRuntimeContext,
 } from "@open-design/sidecar";
 
-const HOST = process.env.OD_HOST || "127.0.0.1";
+const HOST = process.env.OD_HOST || "0.0.0.0";
 if (process.env.OD_HOST != null && !/^[a-zA-Z0-9._\-:[\]@]+$/.test(process.env.OD_HOST)) {
   throw new Error(`OD_HOST contains invalid characters: ${process.env.OD_HOST}`);
 }
@@ -244,9 +245,13 @@ export function normalizeDaemonProxyOriginHeader(options: {
   if (options.origin == null || options.origin.length === 0) return options.origin;
 
   const schemes = ["http", "https"];
-  const loopbackHosts = ["127.0.0.1", "localhost", "[::1]", HOST];
+  const externalHosts = Object.values(networkInterfaces())
+    .flat()
+    .filter((iface): iface is import("node:os").NetworkInterfaceInfo => iface != null && iface.family === "IPv4" && !iface.internal)
+    .map((iface) => iface.address);
+  const allHosts = ["127.0.0.1", "localhost", "[::1]", HOST, ...externalHosts];
   const allowedWebOrigins = new Set(
-    schemes.flatMap((scheme) => loopbackHosts.map((host) => `${scheme}://${host}:${options.webPort}`)),
+    schemes.flatMap((scheme) => allHosts.map((host) => `${scheme}://${host}:${options.webPort}`)),
   );
 
   return allowedWebOrigins.has(options.origin) ? options.daemonOrigin : options.origin;
